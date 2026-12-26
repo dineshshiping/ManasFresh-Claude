@@ -1,0 +1,42 @@
+/* Printable documents: A4 (default) and 80 mm thermal (body.doc-thermal) */
+* { box-sizing: border-box; }
+body.doc { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 0; background: #e9ecef; font-size: 12px; }
+.doc-page { background: #fff; margin: 16px auto; padding: 18mm 14mm; max-width: 210mm; min-height: 297mm; box-shadow: 0 0 6px rgba(0,0,0,.15); }
+.doc-toolbar { max-width: 210mm; margin: 12px auto 0; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.doc-toolbar button { padding: 6px 14px; }
+.doc-head { display: flex; justify-content: space-between; gap: 16px; border-bottom: 2px solid #2f7d32; padding-bottom: 8px; margin-bottom: 10px; }
+.doc-title { font-size: 20px; margin: 0 0 6px; color: #2f7d32; text-transform: uppercase; letter-spacing: .5px; }
+.doc p { margin: 2px 0; }
+.strong, tr.strong th, tr.strong td { font-weight: 700; }
+.muted { color: #666; font-size: 11px; }
+.big { font-size: 18px; font-weight: 700; }
+.doc-meta th { text-align: left; padding-right: 10px; color: #555; font-weight: 600; }
+.doc-parties { display: flex; gap: 16px; margin-bottom: 10px; }
+.doc-parties > div { flex: 1; border: 1px solid #ddd; padding: 8px; }
+.doc-parties h2, .doc-sub { font-size: 13px; margin: 0 0 4px; text-transform: uppercase; color: #333; }
+.doc-sub { margin-top: 14px; }
+table.doc-items { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.doc-items th, .doc-items td { border: 1px solid #ccc; padding: 4px 5px; vertical-align: top; }
+.doc-items thead th { background: #eef5ec; }
+.doc-items tfoot th { background: #f6f6f6; }
+.num { text-align: right; white-space: nowrap; }
+table.doc-totals { width: 100%; margin-top: 10px; border-collapse: collapse; }
+.doc-totals th { text-align: left; padding: 4px 6px; border-bottom: 1px solid #eee; width: 45%; }
+.doc-totals td { padding: 4px 6px; border-bottom: 1px solid #eee; }
+.doc-words { margin-top: 8px; font-style: italic; }
+.doc-foot { margin-top: 18px; border-top: 1px solid #ccc; padding-top: 6px; color: #555; font-size: 11px; }
+/* thermal 80 mm */
+body.doc-thermal .doc-page { max-width: 80mm; min-height: 0; padding: 4mm; font-size: 10px; }
+body.doc-thermal .doc-toolbar { max-width: 80mm; }
+body.doc-thermal .doc-head, body.doc-thermal .doc-parties { display: block; }
+body.doc-thermal .doc-parties > div { border: 0; padding: 2px 0; border-bottom: 1px dashed #999; }
+body.doc-thermal .doc-items th, body.doc-thermal .doc-items td { border: 0; border-bottom: 1px dashed #ccc; padding: 2px; font-size: 9px; }
+body.doc-thermal .doc-title { font-size: 14px; }
+@media print {
+  body.doc { background: #fff; }
+  .no-print { display: none !important; }
+  .doc-page { margin: 0; box-shadow: none; padding: 0; min-height: 0; max-width: none; }
+  body.doc-a4 { }
+  @page { size: A4; margin: 12mm; }
+  body.doc-thermal { width: 80mm; }
+}
