@@ -1,0 +1,231 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint, security scan, unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: pdo_mysql, mbstring, openssl, fileinfo, curl, gd
+          coverage: none
+      - name: PHP lint
+        run: find . -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l > /dev/null
+      - name: Security scan
+        run: bash tests/tools/security-scan.sh
+      - run: composer install --no-interaction --no-progress
+      - name: Unit tests
+        run: vendor/bin/phpunit --testsuite Unit
+
+  matrix:
+    name: PHP ${{ matrix.php }} / ${{ matrix.db }} (${{ matrix.label }})
+    needs: lint
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { php: "8.1", db: "mysql:5.7",     label: "defaults",                          args: "",                                                                                     restricted: false, subdir: false, php_ini: "" }
+          - { php: "8.1", db: "mariadb:10.3",  label: "defaults",                          args: "",                                                                                     restricted: false, subdir: true,  php_ini: "" }
+          - { php: "8.2", db: "mysql:8.0",     label: "server tz -08:00",                  args: "--default-time-zone=-08:00",                                                           restricted: false, subdir: false, php_ini: "" }
+          - { php: "8.2", db: "mariadb:10.6",  label: "restricted user",                   args: "",                                                                                     restricted: true,  subdir: true,  php_ini: "" }
+          - { php: "8.3", db: "mariadb:10.11", label: "empty sql_mode, IST, no opcache revalidation", args: "--sql-mode=",                                                         restricted: false, subdir: false, php_ini: "date.timezone=Asia/Kolkata, opcache.enable=1, opcache.enable_cli=1, opcache.validate_timestamps=0" }
+          - { php: "8.3", db: "mysql:8.4",     label: "restricted user + binlog",          args: "--log-bin=mysql-bin --server-id=1 --log-bin-trust-function-creators=1",               restricted: true,  subdir: true,  php_ini: "" }
+          - { php: "8.4", db: "mysql:8.4",     label: "server tz +05:30, empty sql_mode",  args: "--default-time-zone=+05:30 --sql-mode=",                                              restricted: false, subdir: false, php_ini: "" }
+          - { php: "8.4", db: "mariadb:11.4",  label: "full group by + strict, binlog, restricted, no opcache revalidation", args: "--sql-mode=ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION --log-bin=mysql-bin --server-id=1 --binlog-format=ROW --log-bin-trust-function-creators=1", restricted: true, subdir: false, php_ini: "opcache.enable=1, opcache.enable_cli=1, opcache.validate_timestamps=0" }
+    env:
+      DB_ROOT_PASSWORD: rootpw
+      MF_DB_PASSWORD_CI: mfpw-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start ${{ matrix.db }}
+        run: |
+          docker run -d --name db -p 3306:3306 \
+            -e MYSQL_ROOT_PASSWORD=$DB_ROOT_PASSWORD -e MARIADB_ROOT_PASSWORD=$DB_ROOT_PASSWORD \
+            -e MYSQL_ROOT_HOST=% -e MARIADB_ROOT_HOST=% \
+            ${{ matrix.db }} --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci ${{ matrix.args }}
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, mbstring, openssl, fileinfo, curl, gd, opcache
+          ini-values: upload_max_filesize=6M, post_max_size=8M${{ matrix.php_ini != '' && format(', {0}', matrix.php_ini) || '' }}
+          coverage: none
+
+      - run: composer install --no-interaction --no-progress
+
+      - name: Wait for the database and create users
+        run: |
+          for i in $(seq 1 90); do
+            php -r 'try { new PDO("mysql:host=127.0.0.1;port=3306", "root", getenv("DB_ROOT_PASSWORD")); exit(0);} catch (Throwable $e) { exit(1);}' && break
+            sleep 2
+          done
+          php -r '
+            $p = new PDO("mysql:host=127.0.0.1;port=3306", "root", getenv("DB_ROOT_PASSWORD"));
+            foreach (["manasfresh_test", "manasfresh_http"] as $d) { $p->exec("CREATE DATABASE IF NOT EXISTS `$d` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"); }
+            $pw = getenv("MF_DB_PASSWORD_CI");
+            $p->exec("CREATE USER IF NOT EXISTS \x27mf\x27@\x27%\x27 IDENTIFIED BY \x27$pw\x27");
+            foreach (["manasfresh_test", "manasfresh_http"] as $d) {
+              $p->exec("GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, REFERENCES, TRIGGER, LOCK TABLES, CREATE TEMPORARY TABLES ON `$d`.* TO \x27mf\x27@\x27%\x27");
+            }
+            $p->exec("FLUSH PRIVILEGES");
+            echo $p->query("SELECT VERSION()")->fetchColumn(), " sql_mode=", $p->query("SELECT @@GLOBAL.sql_mode")->fetchColumn(), " tz=", $p->query("SELECT @@GLOBAL.time_zone")->fetchColumn(), " log_bin=", $p->query("SELECT @@log_bin")->fetchColumn(), PHP_EOL;
+          '
+
+      - name: Choose database user
+        run: |
+          if [ "${{ matrix.restricted }}" = "true" ]; then
+            echo "DBU=mf" >> $GITHUB_ENV; echo "DBP=$MF_DB_PASSWORD_CI" >> $GITHUB_ENV
+          else
+            echo "DBU=root" >> $GITHUB_ENV; echo "DBP=$DB_ROOT_PASSWORD" >> $GITHUB_ENV
+          fi
+
+      - name: Integration tests
+        env:
+          MF_TEST_DB_HOST: 127.0.0.1
+          MF_TEST_DB_NAME: manasfresh_test
+        run: MF_TEST_DB_USER=$DBU MF_TEST_DB_PASSWORD=$DBP vendor/bin/phpunit --testsuite Integration
+
+      - name: Apache + PHP-FPM
+        run: |
+          V=${{ matrix.php }}
+          sudo add-apt-repository -y ppa:ondrej/php > /dev/null 2>&1 || true
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apache2 php$V-fpm php$V-mysql php$V-gd php$V-mbstring php$V-curl php$V-xml > /dev/null
+          sudo a2enmod proxy_fcgi setenvif rewrite headers > /dev/null
+          POOL=/etc/php/$V/fpm/pool.d/www.conf
+          echo "clear_env = no" | sudo tee -a $POOL > /dev/null
+          echo "env[MANASFRESH_PRIVATE_DIR] = /tmp/mf-private" | sudo tee -a $POOL > /dev/null
+          printf "upload_max_filesize=6M\npost_max_size=8M\n" | sudo tee /etc/php/$V/fpm/conf.d/99-mf.ini > /dev/null
+          if [ -n "${{ matrix.php_ini }}" ]; then echo "${{ matrix.php_ini }}" | tr ',' '\n' | sed 's/^ *//' | sudo tee -a /etc/php/$V/fpm/conf.d/99-mf.ini > /dev/null; fi
+          if [ "${{ matrix.subdir }}" = "true" ]; then MOUNT="Alias /shop $GITHUB_WORKSPACE"; BASE=http://127.0.0.1:8080/shop/; else MOUNT="DocumentRoot $GITHUB_WORKSPACE"; BASE=http://127.0.0.1:8080/; fi
+          echo "MF_BASE=$BASE" >> $GITHUB_ENV
+          sudo tee /etc/apache2/sites-available/mf.conf > /dev/null <<EOF
+          Listen 8080
+          <VirtualHost *:8080>
+            DocumentRoot /var/www/html
+            $MOUNT
+            <Directory $GITHUB_WORKSPACE>
+              AllowOverride All
+              Require all granted
+            </Directory>
+            <FilesMatch "\.php$">
+              SetHandler "proxy:unix:/run/php/php$V-fpm.sock|fcgi://localhost"
+            </FilesMatch>
+          </VirtualHost>
+          EOF
+          sudo a2ensite mf > /dev/null
+          chmod a+rx $HOME $HOME/work $HOME/work/* $GITHUB_WORKSPACE || true
+          chmod -R a+rwX storage uploads
+          sudo systemctl restart php$V-fpm apache2
+
+      - name: Install the site (CLI installer)
+        env:
+          MANASFRESH_PRIVATE_DIR: /tmp/mf-private
+          MF_DB_HOST: 127.0.0.1
+          MF_DB_NAME: manasfresh_http
+          MF_ENVIRONMENT: development
+          MF_ADMIN_EMAIL: admin@example.com
+          MF_ADMIN_PHONE: "+919800000001"
+          MF_ADMIN_PASSWORD: CiAdminPassword123
+          MF_SELLER_LEGAL_NAME: CI Organics
+          MF_SELLER_STATE_CODE: "27"
+          MF_SELLER_GSTIN: 27AAPFU0939F1ZV
+          MF_SELLER_ADDRESS: Pune
+          MF_OTP_MODE: dummy
+          MF_DUMMY_OTP: "123456"
+          MF_UPI_ENABLED: "1"
+          MF_UPI_ID: shop@okaxis
+          MF_UPI_PAYEE: CI Organics
+          MF_COD_ENABLED: "1"
+          MF_PARTIAL_ADVANCE: "1"
+          MF_STARTER_PINCODES: "411001,1,full;400001,2,advance_only"
+        run: |
+          MF_DB_USER=$DBU MF_DB_PASSWORD=$DBP MF_BASE_URL=$MF_BASE php bin/install-cli.php
+          sudo chown -R www-data /tmp/mf-private
+
+      - name: HTTP tests (Apache + PHP-FPM, real .htaccess)
+        env:
+          MF_HTTP_DB_HOST: 127.0.0.1
+          MF_HTTP_DB_NAME: manasfresh_http
+          MF_HTTP_DOCROOT: ${{ github.workspace }}
+        run: MF_HTTP_BASE_URL=$MF_BASE MF_HTTP_DB_USER=$DBU MF_HTTP_DB_PASSWORD=$DBP vendor/bin/phpunit --testsuite Http
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          sudo tail -n 100 /var/log/apache2/error.log || true
+          tail -n 100 storage/logs/*.log || true
+          docker logs db 2>&1 | tail -n 50
+
+  trigger-privilege:
+    name: Installer stops on trigger privilege (MySQL 8.4, binlog, no SUPER) and resumes
+    needs: lint
+    runs-on: ubuntu-24.04
+    env:
+      DB_ROOT_PASSWORD: rootpw
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run -d --name db -p 3306:3306 -e MYSQL_ROOT_PASSWORD=$DB_ROOT_PASSWORD -e MYSQL_ROOT_HOST=% mysql:8.4 --log-bin=mysql-bin --server-id=1 --log-bin-trust-function-creators=0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: pdo_mysql, mbstring, openssl, fileinfo, curl, gd
+          ini-values: upload_max_filesize=6M, post_max_size=8M
+          coverage: none
+      - run: composer install --no-interaction --no-progress
+      - name: Restricted user without SUPER
+        run: |
+          for i in $(seq 1 90); do php -r 'try { new PDO("mysql:host=127.0.0.1", "root", getenv("DB_ROOT_PASSWORD")); exit(0);} catch (Throwable $e) { exit(1);}' && break; sleep 2; done
+          php -r '$p = new PDO("mysql:host=127.0.0.1", "root", getenv("DB_ROOT_PASSWORD"));
+            $p->exec("CREATE DATABASE mf CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+            $p->exec("CREATE USER \x27mf\x27@\x27%\x27 IDENTIFIED BY \x27mfpw\x27");
+            $p->exec("GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, REFERENCES, TRIGGER, LOCK TABLES ON mf.* TO \x27mf\x27@\x27%\x27");'
+      - name: First run stops at the trigger step with a clear message
+        env: &install_env
+          MANASFRESH_PRIVATE_DIR: /tmp/mf-private
+          MF_DB_HOST: 127.0.0.1
+          MF_DB_NAME: mf
+          MF_DB_USER: mf
+          MF_DB_PASSWORD: mfpw
+          MF_BASE_URL: http://127.0.0.1/
+          MF_ENVIRONMENT: development
+          MF_ADMIN_EMAIL: admin@example.com
+          MF_ADMIN_PHONE: "+919800000001"
+          MF_ADMIN_PASSWORD: CiAdminPassword123
+          MF_SELLER_LEGAL_NAME: CI Organics
+          MF_SELLER_STATE_CODE: "27"
+          MF_SELLER_ADDRESS: Pune
+          MF_OTP_MODE: dummy
+          MF_DUMMY_OTP: "123456"
+          MF_UPI_ENABLED: "1"
+          MF_UPI_ID: shop@okaxis
+          MF_UPI_PAYEE: CI Organics
+        run: |
+          set +e
+          php bin/install-cli.php --skip-http-probe > out.txt 2>&1; rc=$?
+          cat out.txt
+          test $rc -ne 0
+          grep -q "Binary logging is enabled" out.txt
+          php -r '$p = new PDO("mysql:host=127.0.0.1;dbname=mf", "mf", "mfpw"); $r = $p->query("SELECT status, failed_step FROM schema_migrations WHERE migration_id = \x270001_schema\x27")->fetch(); var_dump($r); exit($r && $r["status"] === "failed" && (int) $r["failed_step"] === 24 ? 0 : 1);'
+      - name: Fix the server setting and resume
+        env: *install_env
+        run: |
+          php -r '$p = new PDO("mysql:host=127.0.0.1", "root", getenv("DB_ROOT_PASSWORD")); $p->exec("SET GLOBAL log_bin_trust_function_creators = 1");'
+          php bin/install-cli.php --skip-http-probe
+          php -r '$p = new PDO("mysql:host=127.0.0.1;dbname=mf", "mf", "mfpw"); exit((int) $p->query("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = \x27mf\x27")->fetchColumn() === 2 ? 0 : 1);'

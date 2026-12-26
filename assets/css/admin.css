@@ -1,0 +1,16 @@
+/* ManasFresh admin panel */
+body { background: #f4f6f4; }
+.admin-sidebar { min-height: 100vh; background: #1e2b1e; }
+.admin-sidebar .nav-link { color: #cfd8cf; border-radius: .375rem; padding: .45rem .75rem; }
+.admin-sidebar .nav-link:hover, .admin-sidebar .nav-link.active { background: #2f7d32; color: #fff; }
+.admin-sidebar .brand { color: #fff; font-weight: 700; }
+.metric-card .value { font-size: 1.6rem; font-weight: 700; }
+.table td, .table th { vertical-align: middle; }
+.num { text-align: right; white-space: nowrap; }
+.mono { font-family: SFMono-Regular, Menlo, Consolas, monospace; font-size: .85em; }
+.calc-output { min-height: 2rem; }
+.img-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: .25rem; }
+.json-pre { max-height: 220px; overflow: auto; font-size: .8rem; background: #f8f9fa; padding: .5rem; white-space: pre-wrap; word-break: break-all; }
+:focus-visible { outline: 3px solid #f9a825 !important; outline-offset: 2px; }
+@media (max-width: 991px) { .admin-sidebar { min-height: auto; } }
+.install-narrow { max-width: 640px; }

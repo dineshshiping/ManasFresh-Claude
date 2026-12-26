@@ -1,0 +1,42 @@
+# ManasFresh front controller rules. Works at the domain root and in a sub-directory.
+Options -Indexes -MultiViews
+DirectoryIndex index.php
+AddDefaultCharset UTF-8
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Hidden files (.env, .git, .htaccess ...) except .well-known
+    RewriteRule (^|/)\.(?!well-known(/|$)) - [F,L]
+
+    # Private / non-public trees (each also has its own deny-all .htaccess)
+    RewriteRule ^(includes|database|storage|bin|tests|config|vendor|node_modules)(/|$) - [F,L]
+
+    # Project metadata files
+    RewriteRule ^(composer\.(json|lock)|phpunit\.xml(\.dist)?|[^/]+\.md|\.env(\..*)?)$ - [F,L]
+
+    # SEO helpers. The condition computes the base path from the request (works at the domain root,
+    # in a sub-directory and behind an Apache Alias) so no RewriteBase is hard-coded.
+    RewriteCond $0#%{REQUEST_URI} ([^#]*)#(.*)\1$
+    RewriteRule ^sitemap\.xml$ %2sitemap.php [L,QSA]
+    RewriteCond $0#%{REQUEST_URI} ([^#]*)#(.*)\1$
+    RewriteRule ^robots\.txt$ %2robots.php [L,QSA]
+</IfModule>
+
+<FilesMatch "(?i)\.(sql|log|lock|sh|dist|example|json\.php|ini|bak|swp)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set X-Frame-Options "DENY"
+    <FilesMatch "(?i)\.(css|js|woff2?|png|jpe?g|webp|svg|ico)$">
+        Header set Cache-Control "public, max-age=604800"
+    </FilesMatch>
+</IfModule>
+
+ErrorDocument 403 "Forbidden"
+ErrorDocument 404 "Not Found"
