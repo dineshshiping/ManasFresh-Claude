@@ -1,0 +1,2 @@
+- `ManasFresh_Website_Prompt_v3.md`: सिर्फ़ website बनाने का prompt (बिना mobile app)।
+- `ManasFresh_Website_App_Prompt_v3.md`: website + mobile app (Flutter) बनाने का prompt।
