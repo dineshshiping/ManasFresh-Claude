@@ -67,7 +67,12 @@ final class UploadTest extends HttpTestCase
         }
         self::$db->prepare("UPDATE order_payments SET status = 'verified' WHERE order_id = ?")->execute([$id]);
         $r = $this->upload('checkout/payment-proof.php', ['order_id' => (string) $id, 'purpose' => 'full', 'file' => new CURLFile(self::pngFile(), 'image/png', 'p.png')]);
-        self::assertSame(409, $r['status'], $r['body']);
-        self::assertSame('PAYMENT_CLOSED', $r['json']['error_code']);
+        try {
+            self::assertSame(409, $r['status'], $r['body']);
+            self::assertSame('PAYMENT_CLOSED', $r['json']['error_code']);
+        } finally {
+            // put the row back so the site's data still reconciles
+            self::$db->prepare("UPDATE order_payments SET status = 'awaiting_payment' WHERE order_id = ?")->execute([$id]);
+        }
     }
 }

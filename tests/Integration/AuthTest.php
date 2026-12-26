@@ -128,6 +128,19 @@ final class AuthTest extends IntegrationTestCase
         Otp::verify($l['challenge_id'], $u['phone'], '123456', 'reauth', (int) $u['id']);
     }
 
+    public function testReauthRightAfterLoginIsNotBlockedByCooldown(): void
+    {
+        $u = $this->loginViaOtp('9855555566');
+        $r = Otp::request($u['phone'], 'reauth', $u);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $r['challenge_id']);
+        try {
+            Otp::request($u['phone'], 'reauth', $u);
+            self::fail('a second reauth OTP inside the cooldown must wait');
+        } catch (ApiException $e) {
+            self::assertSame(429, $e->status);
+        }
+    }
+
     public function testReauthPhoneMustBeCurrentNumber(): void
     {
         $u = self::makeUser('+919866666666');

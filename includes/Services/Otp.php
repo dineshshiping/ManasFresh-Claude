@@ -117,7 +117,7 @@ final class Otp
         if (!self::eligible($phone, $purpose, $user)) {
             // Same limits, tracked in the file limiter, so the response timing/limits look identical.
             $key = hash('sha256', 'otp-shadow-phone|' . $phone);
-            $last = RateLimiter::count(hash('sha256', 'otp-shadow-cool|' . $phone), $cooldown);
+            $last = RateLimiter::count(hash('sha256', 'otp-shadow-cool|' . $purpose . '|' . $phone), $cooldown);
             if ($last > 0) {
                 throw ApiException::rateLimited($cooldown, 'Please wait before requesting another OTP.');
             }
@@ -125,13 +125,14 @@ final class Otp
                 throw ApiException::rateLimited(3600, 'Too many OTP requests for this number. Please try again later.');
             }
             RateLimiter::consumeKey($key, $perPhone, 3600);
-            RateLimiter::consumeKey(hash('sha256', 'otp-shadow-cool|' . $phone), 1, $cooldown);
+            RateLimiter::consumeKey(hash('sha256', 'otp-shadow-cool|' . $purpose . '|' . $phone), 1, $cooldown);
             RateLimiter::consumeKey(hash('sha256', 'otp-shadow-ip|' . $ip), $perIp, 3600);
             password_hash('timing-equaliser', PASSWORD_DEFAULT);
             return $response;
         }
 
-        $last = Database::fetchValue('SELECT MAX(created_at) FROM otp_attempts WHERE phone = ?', [$phone]);
+        // Resend cooldown is per phone and purpose, so re-verifying right after signing in is not blocked.
+        $last = Database::fetchValue('SELECT MAX(created_at) FROM otp_attempts WHERE phone = ? AND purpose = ?', [$phone, $purpose]);
         if ($last !== null && $last > Time::dbPlusSeconds(-$cooldown)) {
             throw ApiException::rateLimited($cooldown, 'Please wait before requesting another OTP.');
         }
